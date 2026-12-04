@@ -1,0 +1,224 @@
+a. Login screen - ok
+	Load users - ok
+	Create session - ok
+	Upload session to oracle - ok
+	Logout session - ok
+	Upload logout to oracle - ok
+
+b. Main
+	Initial pos amount - ok
+	Check messages - ok
+
+c. Categories
+	Create - ok
+	Update - ok
+
+d. Users
+	Create - ok
+	Update - ok
+	Delete - ok
+	Change Password - ok
+
+e. Suppliers
+	Create - ok
+	Update - ok 
+	Delete - ok
+
+f. Lottery - ok
+
+g. Receipts - ok
+
+h. POS Edit - ok
+
+i. Reports
+
+j. Products
+	Update existing - ok
+	Create new - ok
+	boxbarcodes - ok
+	Sync products - ok
+	Sync barcodes
+	Sync boxbarcodes - ok
+	
+k. POS
+	Payments - ok
+	Generate reeipt basic product (vat 5 etc) - ok
+	Product (not box) - ok
+	Product (box) - ok
+	Linked product - ok
+
+l. Invoices
+
+                Using sqliteConn As New SQLiteConnection("Data Source=kiosk.db;BusyTimeout=10000;")
+                    sqliteConn.Open()
+
+m. Unlock screen
+
+TODO / CONSIDER: 
+c. Job to purge data older than 1 year from sqlite if sync_status = 0 (no pending upload to oracle) - ok
+d. Adjust reports, if from data is older than a year, query oracle - if connection issue - throw a message box
+		- RECEIPTS - ok
+		- REPORTS - ok, testing pending
+			check if oracle available before querying 
+			check z report logic
+
+Christo$123!
+
+
+Open --> Occupy --> action --> Release --> Close
+
+devenv /ResetSkipPkgs
+
+xreport + payments add uuid
+
+
+ExecuteSQLiteNonQuery(cmd)
+
+SyncLock SQLiteWriteLock
+
+End SyncLock            
+          
+		  
+		  6zag
+            
+
+Dim headers As String() =
+{
+    "Περιγραφή",
+    "Barcode",
+    "Προμηθευτής",
+    "Τηλέφωνο",
+    "Τιμή Αγοράς (με Φ.Π.Α)",
+    "Τιμή Πώλησης"
+}
+
+If Not ReportColumnsExist(headers) Then
+    CreateReportColumns(headers)
+End If
+
+oracle-sql.sh
+
+If IsOracleReachable(dbHostName, 1521, 300) Then
+
+
+Dim sync As New SyncTables()
+sync.UploadCategories()
+
+
+                sync.SyncReceiptsWithDates(dtpFrom, dtpTo)
+                sync.SyncReceiptsDetWithDates(dtpFrom, dtpTo)
+Guid.NewGuid().ToString("N").ToUpper()
+
+cmd.Parameters.AddWithValue("@UPDATED_AT", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"))
+
+Dim olderThanOneYear As Boolean = False
+If dtpFrom.Value.Date < Date.Today.AddYears(-1) Then
+    olderThanOneYear = True
+    MessageBox.Show("Η αρχική ημερομηνία ειναι μεγαλύτερη από 1 χρόνο πριν, querying cloud", "Πληροφορία", MessageBoxButtons.OK, MessageBoxIcon.Information)
+End If
+
+cmd.BindByName = True
+cmd.Parameters.Add("KIOSKID", OracleDbType.Varchar2).Value = kioskId
+
+
+
+docker exec -it oracle-free sqlplus / as sysdba
+
+
+
+docker exec -it oracle-free bash
+
+sqlplus / as sysdba
+
+ALTER SESSION SET CONTAINER = FREEPDB1;
+
+
+docker exec oracle-free bash -c '
+expdp system/Kourkout45!@FREEPDB1 \
+FULL=YES \
+DIRECTORY=DATA_PUMP_DIR \
+DUMPFILE=full_%U.dmp \
+LOGFILE=full_export.log \
+FILESIZE=2G \
+PARALLEL=1
+'
+
+Export: Release 23.26.2.0.0 - Production on Sun Sep 27 08:28:28 2026
+Version 23.26.2.0.0
+
+Copyright (c) 1982, 2026, Oracle and/or its affiliates.  All rights reserved.
+
+UDE-01017: operation generated ORACLE error 1017
+ORA-01017: invalid credential or not authorized; logon denied
+Help: https://docs.oracle.com/error-help/db/ora-01017/
+
+Username: UDE-00005: unexpected End-Of-File encountered while reading input
+
+
+
+GRANT CREATE PROCEDURE TO kiosk;
+
+ CREATE TABLE IF NOT EXISTS PRODUCTS_AUDIT (
+     ID INTEGER PRIMARY KEY AUTOINCREMENT,
+     UUID TEXT,
+     PRODUCT_SERNO INTEGER,
+     PRODUCT_UUID TEXT,
+     KIOSKID TEXT,
+     PREV_QUANTITY INTEGER,
+     NEW_QUANTITY INTEGER,
+     MODIFIED_BY TEXT,
+     MODIFIED_WHEN TEXT,
+     PREV_ST_QNT INTEGER,
+     NEW_ST_QNT INTEGER,
+     OLD_PRICE REAL,
+     NEW_PRICE REAL,
+     SYNCED INTEGER DEFAULT 0
+ );
+
+ CREATE TRIGGER IF NOT EXISTS PRODUCTS_BEFORE_UPDATE
+ BEFORE UPDATE ON PRODUCTS
+ FOR EACH ROW
+ WHEN NEW.LASTMODIFIEDSCREEN = 1
+ BEGIN
+
+ INSERT INTO PRODUCTS_AUDIT
+ (
+     UUID,
+     PRODUCT_UUID,
+     PREV_QUANTITY,
+     NEW_QUANTITY,
+     MODIFIED_BY,
+     MODIFIED_WHEN,
+     PREV_ST_QNT,
+     NEW_ST_QNT,
+     OLD_PRICE,
+     NEW_PRICE,
+     KIOSKID
+ )
+ VALUES
+ (
+     OLD.UUID,
+     OLD.PRODUCT_UUID,
+
+     OLD.AVAIL_QUANTITY,
+     NEW.AVAIL_QUANTITY,
+
+     NEW.LASTMODIFIEDBY,
+     CURRENT_TIMESTAMP,
+
+     OLD.STOCK_QUANTITY,
+     NEW.STOCK_QUANTITY,
+
+     OLD.SELL_AMT,
+     NEW.SELL_AMT,
+
+     OLD_KIOSKID,
+     OLD_KIOSKID
+ );
+
+ END;
+ 
+ 
+ 
+ 
+ 

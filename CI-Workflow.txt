@@ -1,0 +1,361 @@
+CI Workflow:
+
+A. Sales
+
+Open -> Occupy -> Status -> Cash-in operation -> EndCashIn -> Release -> Close
+
+OPEN -> OCCUPY -> START CASH-IN -> Customer inserts cash -> Monitor cash-in/status -> END CASH-IN -> Calculate/dispense change if required -> RELEASE -> CLOSE
+
+- Cash Out
+OPEN --> OCCUPY --> CASHOUT --> RELEASE --> CLOSE
+
+
+Public Class CashInfo
+    Public Property Type As Integer
+    Public Property Denominations As New List(Of CashDenominationInfo)
+End Class
+
+Public Class CashDenominationInfo
+    Public Property CurrencyCode As String
+    Public Property FaceValue As Integer
+    Public Property Revision As Integer
+    Public Property DeviceId As Integer
+    Public Property Piece As Integer
+    Public Property Status As Integer
+End Class
+
+Public Class CashoutRequest
+    Public Property Id As String
+    Public Property SeqNo As String
+    Public Property SessionID As String
+    Public Property Cash As CashInfo
+End Class
+
+Public Class CashoutResponse
+    Public Property Result As Integer
+    Public Property Id As String
+    Public Property SeqNo As String
+    Public Property User As String
+    Public Property Cash As CashInfo
+End Class
+
+
+Imports System.Xml.Linq
+
+Public Class CashoutOperation
+
+    Private ReadOnly _client As CashInfinityClient
+
+    Public Sub New(client As CashInfinityClient)
+        If client Is Nothing Then
+            Throw New ArgumentNullException(NameOf(client))
+        End If
+        _client = client
+    End Sub
+
+    Public Function Execute(request As CashoutRequest) As CashoutResponse
+
+        If request Is Nothing Then
+            Throw New ArgumentNullException(NameOf(request))
+        End If
+
+        If String.IsNullOrWhiteSpace(request.SeqNo) Then
+            Throw New ArgumentException("SeqNo is required.", NameOf(request))
+        End If
+
+        If request.Cash Is Nothing Then
+            Throw New ArgumentException("Cash is required.", NameOf(request))
+        End If
+
+        Dim bru As XNamespace = CashInfinityXmlSerializer.BrueBoxNamespace
+        Dim cashoutRequest As New XElement(bru + "CashoutRequest")
+
+        '======================================================
+        ' Optional Id
+        '======================================================
+        If Not String.IsNullOrWhiteSpace(request.Id) Then
+            cashoutRequest.Add(CashInfinityXmlSerializer.Element("Id", request.Id))
+        End If
+
+        '======================================================
+        ' Required SeqNo
+        '======================================================
+        cashoutRequest.Add(CashInfinityXmlSerializer.Element("SeqNo", request.SeqNo))
+
+        '======================================================
+        ' Optional SessionID
+        '======================================================
+        If Not String.IsNullOrWhiteSpace(request.SessionID) Then
+            cashoutRequest.Add(CashInfinityXmlSerializer.Element("SessionID", request.SessionID))
+        End If
+
+        '======================================================
+        ' Cash
+        '======================================================
+        Dim cashElement As New XElement(bru + "Cash", New XAttribute(bru + "type", request.Cash.Type))
+        If request.Cash.Denominations IsNot Nothing Then
+
+            For Each denomination As CashDenominationInfo In
+                request.Cash.Denominations
+
+                Dim denominationElement As New XElement(
+                    bru + "Denomination",
+                    New XAttribute(
+                        bru + "cc",
+                        denomination.CurrencyCode),
+                    New XAttribute(
+                        bru + "fv",
+                        denomination.FaceValue),
+                    New XAttribute(
+                        bru + "rev",
+                        denomination.Revision),
+                    New XAttribute(
+                        bru + "devid",
+                        denomination.DeviceId),
+                    New XElement(
+                        bru + "Piece",
+                        denomination.Piece),
+                    New XElement(
+                        bru + "Status",
+                        denomination.Status))
+
+                cashElement.Add(denominationElement)
+            Next
+        End If
+
+        cashoutRequest.Add(cashElement)
+
+        '======================================================
+        ' SOAP envelope
+        '======================================================
+        Dim envelope As XDocument = SoapEnvelope.Create(cashoutRequest)
+        Dim soapXml As String = CashInfinityXmlSerializer.ToXml(envelope)
+
+        '======================================================
+        ' Send request
+        '======================================================
+        Dim soapResult As SoapResult = _client.SendSoap("CashoutOperation", soapXml)
+        If soapResult.HasException Then
+            Throw New CashInfinityException("CashoutOperation failed.", soapResult.Exception)
+        End If
+
+        If soapResult.HasSoapFault Then
+            Throw New CashInfinityException(
+                String.Format(
+                    "CashoutOperation returned a SOAP Fault. " &
+                    "Code={0}, Reason={1}, Detail={2}",
+                    soapResult.Fault.Code,
+                    soapResult.Fault.Reason,
+                    soapResult.Fault.Detail))
+        End If
+
+        '======================================================
+        ' Parse response
+        '======================================================
+        Dim response As CashoutResponse = CashoutResponseParser.Parse(soapResult.ResponseXml)
+
+        '======================================================
+        ' Update protocol state
+        '======================================================
+        _client.UpdateProtocolState(response.SeqNo)
+
+        Return response
+    End Function
+
+End Class
+
+Imports System.Xml.Linq
+
+Public Class CashoutResponseParser
+
+    Public Shared Function Parse(responseXml As String) As CashoutResponse
+
+        If String.IsNullOrWhiteSpace(responseXml) Then
+            Throw New CashInfinityException("Cashout response XML is empty.")
+        End If
+
+        Dim document As XDocument
+        Try
+            document = XDocument.Parse(responseXml)
+        Catch ex As Exception
+            Throw New CashInfinityException("Cashout response XML is invalid.", ex)
+        End Try
+
+        Dim bru As XNamespace = CashInfinityXmlSerializer.BrueBoxNamespace
+        Dim responseElement As XElement = document.Descendants(bru + "CashoutResponse").FirstOrDefault()
+        If responseElement Is Nothing Then
+            Throw New CashInfinityException("CashoutResponse element was not found.")
+        End If
+
+        '======================================================
+        ' Result
+        '======================================================
+        Dim resultAttribute As XAttribute = responseElement.Attribute(bru + "result")
+        If resultAttribute Is Nothing Then
+            resultAttribute = responseElement.Attribute("result")
+        End If
+
+        Dim result As Integer
+        If resultAttribute IsNot Nothing Then
+            If Not Integer.TryParse(resultAttribute.Value, result) Then
+                Throw New CashInfinityException("CashoutResponse result is invalid.")
+            End If
+        End If
+
+        Dim response As New CashoutResponse With {
+            .Result = result
+        }
+
+        '======================================================
+        ' Id
+        '======================================================
+        Dim idElement As XElement = responseElement.Element(bru + "Id")
+        If idElement IsNot Nothing Then
+            response.Id = idElement.Value
+        End If
+
+        '======================================================
+        ' SeqNo
+        '======================================================
+        Dim seqNoElement As XElement = responseElement.Element(bru + "SeqNo")
+        If seqNoElement Is Nothing Then
+            Throw New CashInfinityException("CashoutResponse SeqNo is missing.")
+        End If
+
+        response.SeqNo = seqNoElement.Value
+
+        '======================================================
+        ' User
+        '======================================================
+        Dim userElement As XElement = responseElement.Element(bru + "User")
+        If userElement Is Nothing Then
+            Throw New CashInfinityException("CashoutResponse User is missing.")
+        End If
+
+        response.User = userElement.Value
+
+        '======================================================
+        ' Cash
+        '======================================================
+        Dim cashElement As XElement = responseElement.Element(bru + "Cash")
+        If cashElement Is Nothing Then
+            Throw New CashInfinityException("CashoutResponse Cash is missing.")
+        End If
+
+        response.Cash = ParseCash(cashElement, bru)
+
+        Return response
+
+    End Function
+
+    Private Shared Function ParseCash(cashElement As XElement, bru As XNamespace) As CashInfo
+
+        Dim cash As New CashInfo()
+
+        '======================================================
+        ' Cash type
+        '======================================================
+        Dim typeAttribute As XAttribute = cashElement.Attribute(bru + "type")
+        If typeAttribute Is Nothing Then
+            typeAttribute = cashElement.Attribute("type")
+        End If
+
+        If typeAttribute Is Nothing Then
+            Throw New CashInfinityException("CashoutResponse Cash type is missing.")
+        End If
+
+        If Not Integer.TryParse(typeAttribute.Value, cash.Type) Then
+            Throw New CashInfinityException("CashoutResponse Cash type is invalid.")
+        End If
+
+        '======================================================
+        ' Denominations
+        '======================================================
+        For Each denominationElement As XElement In cashElement.Elements(bru + "Denomination")
+
+            Dim ccAttribute As XAttribute = denominationElement.Attribute(bru + "cc")
+            If ccAttribute Is Nothing Then
+                ccAttribute = denominationElement.Attribute("cc")
+            End If
+
+            Dim fvAttribute As XAttribute = denominationElement.Attribute(bru + "fv")
+            If fvAttribute Is Nothing Then
+                fvAttribute = denominationElement.Attribute("fv")
+            End If
+
+            Dim revAttribute As XAttribute = denominationElement.Attribute(bru + "rev")
+            If revAttribute Is Nothing Then
+                revAttribute = denominationElement.Attribute("rev")
+            End If
+
+            Dim devidAttribute As XAttribute = denominationElement.Attribute(bru + "devid")
+            If devidAttribute Is Nothing Then
+                devidAttribute = denominationElement.Attribute("devid")
+            End If
+
+            If ccAttribute Is Nothing OrElse
+               fvAttribute Is Nothing OrElse
+               revAttribute Is Nothing OrElse
+               devidAttribute Is Nothing Then
+                Throw New CashInfinityException("CashoutResponse Denomination is missing one or more required attributes.")
+            End If
+
+            Dim denomination As New CashDenominationInfo With {
+                .CurrencyCode = ccAttribute.Value
+            }
+
+            If Not Integer.TryParse(fvAttribute.Value, denomination.FaceValue) Then
+                Throw New CashInfinityException("CashoutResponse Denomination FaceValue is invalid.")
+            End If
+
+            If Not Integer.TryParse(revAttribute.Value, denomination.Revision) Then
+                Throw New CashInfinityException("CashoutResponse Denomination Revision is invalid.")
+            End If
+
+            If Not Integer.TryParse(devidAttribute.Value, denomination.DeviceId) Then
+                Throw New CashInfinityException("CashoutResponse Denomination DeviceId is invalid.")
+            End If
+
+            Dim pieceElement As XElement = denominationElement.Element(bru + "Piece")
+            If pieceElement Is Nothing Then
+                Throw New CashInfinityException("CashoutResponse Denomination Piece is missing.")
+            End If
+
+            If Not Integer.TryParse(pieceElement.Value, denomination.Piece) Then
+                Throw New CashInfinityException("CashoutResponse Denomination Piece is invalid.")
+            End If
+
+            Dim statusElement As XElement = denominationElement.Element(bru + "Status")
+            If statusElement Is Nothing Then
+                Throw New CashInfinityException("CashoutResponse Denomination Status is missing.")
+            End If
+
+            If Not Integer.TryParse(statusElement.Value, denomination.Status) Then
+                Throw New CashInfinityException("CashoutResponse Denomination Status is invalid.")
+            End If
+
+            cash.Denominations.Add(denomination)
+        Next
+
+        Return cash
+    End Function
+
+End Class
+
+Public Function Cashout(request As CashoutRequest) As CashoutResponse
+    Dim operation As New CashoutOperation(Me)
+    Return operation.Execute(request)
+End Function
+
+Public Function Cashout(seqNo As String, cash As CashInfo, Optional sessionID As String = Nothing, Optional id As String = Nothing) As CashoutResponse
+
+    Dim request As New CashoutRequest With {
+    .Id = id,
+    .SeqNo = seqNo,
+    .SessionID = sessionID,
+    .Cash = cash
+}
+
+    Return Cashout(request)
+
+End Function
